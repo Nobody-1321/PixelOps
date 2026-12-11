@@ -42,14 +42,15 @@ def white_balance_custom(
 
 
 # Uso ejemplo
-input_path = "./data/img/studio_logoNO.webp"
+input_path = "./data/img/AIwomanNO.webp"
+#input_path = "./data/img/eisman-artist.png"
 img = cv2.imread(input_path)
 
 balanced = white_balance_custom(
     img,
     strength=0.1,
-    clip_percent=1,
-    bias=(1.0, 1.0, 1.1)  # un poco más cálido (más rojo)
+    clip_percent=5.0,
+    bias=(1.0, 1.0, 1.0)  # un poco más cálido (más rojo)
 )
 
 cv2.imwrite("output.jpg", balanced)

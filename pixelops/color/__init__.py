@@ -10,4 +10,5 @@ __all__ = [
     'reinhard_color_transfer',
     'bgr_to_lab_real',
     'lab_real_to_bgr',
+    'reinhard_shading_correction'
 ]

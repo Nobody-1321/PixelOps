@@ -271,3 +271,182 @@ def reinhard_color_transfer_controlled(
     out_lab[..., 1:] = np.clip(out_lab[..., 1:], -127.0, 127.0)
 
     return lab_real_to_bgr(out_lab)
+
+
+# ============================================================
+# Shading Correction
+# ============================================================
+
+def _bgr_luminance(bgr: np.ndarray) -> np.ndarray:
+    """
+    Compute relative luminance from a BGR image.
+
+    Parameters
+    ----------
+    bgr : np.ndarray
+        BGR uint8 image.
+
+    Returns
+    -------
+    np.ndarray
+        Luminance image as float32.
+
+    Notes
+    -----
+    Uses Rec. 709 luminance coefficients:
+
+        Y = 0.2126 R + 0.7152 G + 0.0722 B
+    """
+    _validate_bgr_image(bgr, "bgr")
+
+    b = bgr[..., 0].astype(np.float32)
+    g = bgr[..., 1].astype(np.float32)
+    r = bgr[..., 2].astype(np.float32)
+
+    return (
+        0.0722 * b +
+        0.7152 * g +
+        0.2126 * r
+    )
+
+
+def reinhard_shading_correction(
+    src_bgr: np.ndarray,
+    transferred_bgr: np.ndarray,
+    tgt_bgr: np.ndarray,
+    shading_shift: float = 0.0,
+    eps: float = 1e-5,
+    max_scale: float = 3.0
+) -> np.ndarray:
+    """
+    Apply shading correction to a Reinhard color-transfer result.
+
+    The function preserves the chromatic relationships produced by
+    the color transfer while correcting the luminance structure.
+
+    Parameters
+    ----------
+    src_bgr : np.ndarray
+        Original source image in BGR uint8 format.
+
+    transferred_bgr : np.ndarray
+        Image produced by Reinhard color transfer.
+
+    tgt_bgr : np.ndarray
+        Target/reference image in BGR uint8 format.
+
+    shading_shift : float, optional
+        Amount of target shading to introduce.
+
+        0.0 = preserve source shading.
+        0.5 = halfway between source and target shading.
+        1.0 = use target shading.
+
+    eps : float, optional
+        Numerical stability constant.
+
+    max_scale : float, optional
+        Maximum allowed luminance correction factor.
+
+    Returns
+    -------
+    np.ndarray
+        Shading-corrected BGR uint8 image.
+
+    Notes
+    -----
+    The correction is performed in RGB/BGR luminance space rather
+    than Lab L*, because the purpose is to correct the luminance
+    produced by the final RGB image.
+
+    The correction factor is:
+
+        k(x,y) = Y_reference(x,y) / Y_transfer(x,y)
+
+    and is applied equally to all three channels:
+
+        RGB_corrected = RGB_transfer * k
+    """
+
+    _validate_bgr_image(src_bgr, "src_bgr")
+    _validate_bgr_image(transferred_bgr, "transferred_bgr")
+    _validate_bgr_image(tgt_bgr, "tgt_bgr")
+
+    if src_bgr.shape != transferred_bgr.shape:
+        raise ValueError(
+            "src_bgr and transferred_bgr must have the same shape"
+        )
+
+    if not 0.0 <= shading_shift <= 1.0:
+        raise ValueError(
+            "shading_shift must be between 0.0 and 1.0"
+        )
+
+    if max_scale <= 0.0:
+        raise ValueError(
+            "max_scale must be greater than 0"
+        )
+
+    # --------------------------------------------------------
+    # 1. Compute luminance
+    # --------------------------------------------------------
+
+    src_y = _bgr_luminance(src_bgr)
+    transfer_y = _bgr_luminance(transferred_bgr)
+    tgt_y = _bgr_luminance(tgt_bgr)
+
+    # --------------------------------------------------------
+    # 2. Match the global luminance level of the source
+    #    to the target.
+    # --------------------------------------------------------
+
+    src_mean = np.mean(src_y)
+    tgt_mean = np.mean(tgt_y)
+
+    global_scale = tgt_mean / (src_mean + eps)
+
+    source_shading = src_y * global_scale
+
+    # --------------------------------------------------------
+    # 3. Interpolate between source and target shading.
+    #
+    # shading_shift = 0 -> source shading
+    # shading_shift = 1 -> target shading
+    # --------------------------------------------------------
+
+    reference_y = (
+        (1.0 - shading_shift) * source_shading
+        + shading_shift * tgt_y
+    )
+
+    # --------------------------------------------------------
+    # 4. Calculate per-pixel correction factor.
+    # --------------------------------------------------------
+
+    scale = reference_y / (transfer_y + eps)
+
+    scale = np.clip(
+        scale,
+        1.0 / max_scale,
+        max_scale
+    )
+
+    # --------------------------------------------------------
+    # 5. Apply the same scale to B, G and R.
+    #
+    # This changes intensity without changing the relative
+    # chromaticity produced by Reinhard.
+    # --------------------------------------------------------
+
+    corrected = (
+        transferred_bgr.astype(np.float32)
+        * scale[..., None]
+    )
+
+    # --------------------------------------------------------
+    # 6. Convert back to uint8.
+    # --------------------------------------------------------
+
+    corrected = np.clip(corrected, 0.0, 255.0)
+
+    return corrected.astype(np.uint8)
